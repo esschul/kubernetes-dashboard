@@ -18,6 +18,7 @@ const {
     getLocalDateKey,
     getTrelloCardFromBranch,
     groupTrelloCards,
+    runSequentialPerGroup,
 } = require('./renderer-utils');
 
 function test(name, fn) {
@@ -357,3 +358,29 @@ test('skips hidden lists', () => {
     const sections = groupTrelloCards(board, {}, { hiddenListIds: new Set(['backlog']) });
     assert.deepEqual(sections.map((s) => s.list.id), ['review', 'dev']);
 });
+
+// ── runSequentialPerGroup ─────────────────────────────────────────────────────
+console.log('\nrunSequentialPerGroup');
+
+(async () => {
+    const running = new Map();
+    let maxPerRepo = 0;
+    let maxTotal = 0;
+    const items = [{ repo: 'a', n: 1 }, { repo: 'a', n: 2 }, { repo: 'b', n: 3 }, { repo: 'a', n: 4 }, { repo: 'b', n: 5 }];
+    const results = await runSequentialPerGroup(items, (i) => i.repo, async (item) => {
+        running.set(item.repo, (running.get(item.repo) || 0) + 1);
+        maxPerRepo = Math.max(maxPerRepo, running.get(item.repo));
+        maxTotal = Math.max(maxTotal, [...running.values()].reduce((x, y) => x + y, 0));
+        await new Promise((r) => setTimeout(r, 5));
+        running.set(item.repo, running.get(item.repo) - 1);
+        if (item.n === 2) { throw new Error('conflict'); }
+        return item.n;
+    });
+    test('runs at most one item per group at a time', () => assert.equal(maxPerRepo, 1));
+    test('runs different groups in parallel', () => assert.equal(maxTotal, 2));
+    test('keeps going after a failure and returns results in input order', () => {
+        assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
+        assert.deepEqual(results.filter((r) => r.value).map((r) => r.value), [1, 3, 4, 5]);
+        assert.equal(results[1].reason.message, 'conflict');
+    });
+})();

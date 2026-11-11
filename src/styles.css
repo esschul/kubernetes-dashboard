@@ -4759,3 +4759,11 @@ details[open] .log-stack-summary::before { transform: rotate(90deg); }
     border-color: rgba(52, 211, 153, 0.35);
     color: #6ee7b7;
 }
+
+@keyframes bulk-running-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+.status-pill.is-bulk-running {
+    animation: bulk-running-pulse 1.2s ease-in-out infinite;
+}

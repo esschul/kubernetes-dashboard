@@ -4,6 +4,7 @@ const { app } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { resolveCommand } = require('./command-paths');
+const { retryTransientMergeErrors } = require('./merge-retry');
 
 const execFileAsync = promisify(execFile);
 
@@ -194,7 +195,8 @@ async function mergePr({ repoFullName, prNumber, method }) {
     const ghPath = resolveCommand('gh', 'GH_PATH');
     const opts = { timeout: 30_000, maxBuffer: 1024 * 1024, env: { ...process.env, HOME: process.env.HOME || require('node:os').homedir() } };
     const flag = method === 'rebase' ? '--rebase' : method === 'merge' ? '--merge' : '--squash';
-    await execFileAsync(ghPath, ['pr', 'merge', String(prNumber), flag, '--repo', repoFullName, '--admin'], opts);
+    const args = ['pr', 'merge', String(prNumber), flag, '--repo', repoFullName, '--admin'];
+    await retryTransientMergeErrors(() => execFileAsync(ghPath, args, opts));
 }
 
 async function closePr({ repoFullName, prNumber }) {

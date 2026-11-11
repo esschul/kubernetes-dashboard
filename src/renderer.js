@@ -70,7 +70,7 @@ function showToast(message, type = 'success') {
     clearTimeout(showToast.timer);
     showToast.timer = setTimeout(() => {
         toast.classList.remove('is-visible');
-    }, 2200);
+    }, type === 'error' ? 8000 : 2200);
 }
 
 window.kubeDashboard.onScreenshotCopied?.(() => {

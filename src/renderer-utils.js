@@ -1,5 +1,5 @@
 'use strict';
-/* exported escapeHtml, getStatusLabel, getImageTag, formatRelativeTime, getAgePillClass, formatDuration, isFailingStatus, getPipelineBranchType, getPipelineStatusClass, getPipelineStatusLabel, parseLogLine, logLineMatchesFilter, getLocalDateKey, isDependabotPr, isIacPr, getTrelloCardFromBranch, groupTrelloCards */
+/* exported escapeHtml, getStatusLabel, getImageTag, formatRelativeTime, getAgePillClass, formatDuration, isFailingStatus, getPipelineBranchType, getPipelineStatusClass, getPipelineStatusLabel, parseLogLine, logLineMatchesFilter, getLocalDateKey, isDependabotPr, isIacPr, getTrelloCardFromBranch, groupTrelloCards, runSequentialPerGroup */
 
 function getTrelloCardFromBranch(branch) {
     const match = /^(.+)_([A-Za-z0-9]{8})$/.exec(branch || '');
@@ -167,6 +167,26 @@ function groupTrelloCards({ lists, cards }, { open = [], merged = [] }, { hidden
     }));
 }
 
+async function runSequentialPerGroup(items, groupKey, fn) {
+    const groups = new Map();
+    items.forEach((item, index) => {
+        const key = groupKey(item);
+        if (!groups.has(key)) { groups.set(key, []); }
+        groups.get(key).push({ item, index });
+    });
+    const results = new Array(items.length);
+    await Promise.all([...groups.values()].map(async (entries) => {
+        for (const { item, index } of entries) {
+            try {
+                results[index] = { status: 'fulfilled', value: await fn(item) };
+            } catch (reason) {
+                results[index] = { status: 'rejected', reason };
+            }
+        }
+    }));
+    return results;
+}
+
 if (typeof module !== 'undefined') {
     module.exports = {
         escapeHtml,
@@ -186,5 +206,6 @@ if (typeof module !== 'undefined') {
         getLocalDateKey,
         getTrelloCardFromBranch,
         groupTrelloCards,
+        runSequentialPerGroup,
     };
 }

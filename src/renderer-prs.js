@@ -13,6 +13,14 @@ let mergedSearchFetching = false;
 let latestPrData = null;
 let prGroupBy = null;
 let selectedPrKeys = new Set();
+let bulkActionRunning = null;
+let bulkProgress = { done: 0, total: 0 };
+const bulkStatusByKey = new Map();
+const BULK_STATUS = {
+    approve: { queued: 'Queued', running: 'Approving…', done: 'Approved ✓', doneClass: 'is-approved', verb: 'Approving' },
+    close: { queued: 'Queued', running: 'Closing…', done: 'Closed ✓', doneClass: 'is-draft', verb: 'Closing' },
+    merge: { queued: 'Waiting', running: 'Merging…', done: 'Merged ✓', doneClass: 'is-merged', verb: 'Merging' },
+};
 const seenPrKeys = new Set();
 const approvedPrKeys = new Set();
 const avatarCache = new Map();
@@ -435,6 +443,7 @@ document.getElementById('prList').addEventListener('click', (e) => {
         const row = approveBtn.closest('.pr-actions-row');
         const prNumber = Number(row.dataset.prNumber);
         const repoFullName = row.dataset.prRepo;
+        clearBulkStatus(`${repoFullName}/${prNumber}`);
         approveBtn.disabled = true;
         approveBtn.textContent = 'Approving…';
         window.kubeDashboard.approvePr({ repoFullName, prNumber }).then((res) => {
@@ -463,6 +472,7 @@ document.getElementById('prList').addEventListener('click', (e) => {
         const row = mergeBtn.closest('.pr-actions-row');
         const prNumber = Number(row.dataset.prNumber);
         const repoFullName = row.dataset.prRepo;
+        clearBulkStatus(`${repoFullName}/${prNumber}`);
         const method = row.querySelector('.pr-merge-method-select')?.value || 'squash';
         mergeBtn.disabled = true;
         mergeBtn.textContent = 'Merging…';
@@ -503,6 +513,7 @@ document.getElementById('prList').addEventListener('click', (e) => {
         const row = confirmBtn.closest('.pr-actions-row--regenerate, .pr-actions-row');
         const prNumber = Number(row.dataset.prNumber);
         const repoFullName = row.dataset.prRepo;
+        clearBulkStatus(`${repoFullName}/${prNumber}`);
         confirmBtn.disabled = true;
         confirmBtn.textContent = 'Closing…';
         window.kubeDashboard.closePr({ repoFullName, prNumber }).then((res) => {
@@ -558,8 +569,9 @@ function clearSelection() {
 function updateBulkBar() {
     const bar = document.getElementById('prBulkBar');
     bar.classList.toggle('hidden', activePrTab !== 'dependabot' && activePrTab !== 'iac');
-    const count = selectedPrKeys.size;
     const allCbs = [...document.querySelectorAll('#prList .pr-select-cb')];
+    allCbs.forEach((cb) => { cb.checked = selectedPrKeys.has(cb.dataset.prKey); });
+    const count = allCbs.filter((cb) => cb.checked).length;
     const total = allCbs.length;
     const countLabel = count === 0 ? (total > 0 ? `Select all (${total})` : 'No PRs') : `${count} of ${total} selected`;
     document.getElementById('prBulkCount').textContent = countLabel;
@@ -568,10 +580,47 @@ function updateBulkBar() {
     selectAll.checked = total > 0 && count === total;
     const approvedCount = allCbs.filter((cb) => selectedPrKeys.has(cb.dataset.prKey) && cb.dataset.prApproved === '1').length;
     const mergeBtn = document.getElementById('prBulkMerge');
-    mergeBtn.textContent = approvedCount > 0 ? `Merge approved (${approvedCount})` : 'Merge approved';
-    mergeBtn.disabled = count === 0;
-    document.getElementById('prBulkApprove').disabled = count === 0;
-    document.getElementById('prBulkClose').disabled = count === 0;
+    const buttons = { approve: 'prBulkApprove', close: 'prBulkClose', merge: 'prBulkMerge' };
+    for (const [action, id] of Object.entries(buttons)) {
+        const btn = document.getElementById(id);
+        btn.disabled = (action === 'merge' ? approvedCount : count) === 0 || bulkActionRunning !== null;
+        if (bulkActionRunning === action) { btn.textContent = `${BULK_STATUS[action].verb} ${bulkProgress.done} of ${bulkProgress.total}…`; }
+    }
+    if (bulkActionRunning !== 'merge') {
+        mergeBtn.textContent = approvedCount > 0 ? `Merge approved (${approvedCount})` : 'Merge approved';
+    }
+    if (bulkActionRunning !== 'approve') { document.getElementById('prBulkApprove').textContent = 'Approve'; }
+    if (bulkActionRunning !== 'close') { document.getElementById('prBulkClose').textContent = 'Close'; }
+}
+
+function clearBulkStatus(prKey) {
+    bulkStatusByKey.delete(prKey);
+    const cb = [...document.querySelectorAll('#prList .pr-select-cb')].find((c) => c.dataset.prKey === prKey);
+    cb?.closest('.pr-card')?.querySelector('.bulk-status-pill')?.remove();
+}
+
+function shortErrorMessage(message) {
+    const lines = String(message || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('Command failed:'));
+    return lines.at(-1) || 'unknown error';
+}
+
+function renderBulkStatusPill(prKey) {
+    const status = bulkStatusByKey.get(prKey);
+    if (!status) { return ''; }
+    const titleAttr = status.title ? ` title="${escapeHtml(status.title)}"` : '';
+    return `<span class="status-pill bulk-status-pill ${status.cls}"${titleAttr}>${escapeHtml(status.label)}</span>`;
+}
+
+function setBulkStatus(action, prKey, state, error) {
+    const labels = BULK_STATUS[action];
+    const cls = { queued: 'is-draft', running: 'is-progressing is-bulk-running', done: labels.doneClass, failed: 'is-failed' }[state];
+    const label = state === 'failed' ? 'Failed' : labels[state];
+    bulkStatusByKey.set(prKey, { state, cls, label, title: error || null });
+    const cb = [...document.querySelectorAll('#prList .pr-select-cb')].find((c) => c.dataset.prKey === prKey);
+    const pillRow = cb?.closest('.pr-card')?.querySelector('.deployment-pill-row');
+    if (!pillRow) { return; }
+    pillRow.querySelector('.bulk-status-pill')?.remove();
+    pillRow.insertAdjacentHTML('afterbegin', renderBulkStatusPill(prKey));
 }
 
 function collectSelectedCbs() {
@@ -579,32 +628,58 @@ function collectSelectedCbs() {
 }
 
 async function runBulkAction(action) {
+    if (bulkActionRunning) { return; }
     const cbs = collectSelectedCbs();
-    const btn = document.getElementById(
-        action === 'approve' ? 'prBulkApprove' : action === 'close' ? 'prBulkClose' : 'prBulkMerge'
-    );
-    btn.disabled = true;
-    const orig = btn.textContent;
-    btn.textContent = 'Running…';
+    const targets = (action === 'merge' ? cbs.filter((cb) => cb.dataset.prApproved === '1') : cbs)
+        .map((cb) => ({ key: cb.dataset.prKey, repoFullName: cb.dataset.prRepo, prNumber: Number(cb.dataset.prNumber) }));
+    if (targets.length === 0) { return; }
+    bulkActionRunning = action;
+    bulkProgress = { done: 0, total: targets.length };
+    bulkStatusByKey.clear();
+    document.querySelectorAll('#prList .bulk-status-pill').forEach((pill) => pill.remove());
+    targets.forEach((t) => setBulkStatus(action, t.key, 'queued'));
+    updateBulkBar();
 
-    const targets = action === 'merge'
-        ? cbs.filter((cb) => cb.dataset.prApproved === '1')
-        : cbs;
-
-    const results = await Promise.allSettled(targets.map(async (cb) => {
-        const repoFullName = cb.dataset.prRepo;
-        const prNumber = Number(cb.dataset.prNumber);
+    const runOne = async (target) => {
+        setBulkStatus(action, target.key, 'running');
+        try {
+            const value = await runAction(target);
+            setBulkStatus(action, target.key, 'done');
+            return value;
+        } catch (err) {
+            setBulkStatus(action, target.key, 'failed', shortErrorMessage(err.message));
+            throw err;
+        } finally {
+            bulkProgress.done++;
+            updateBulkBar();
+        }
+    };
+    const runAction = async ({ key, repoFullName, prNumber }) => {
         if (action === 'approve') {
             const res = await window.kubeDashboard.approvePr({ repoFullName, prNumber });
-            if (res.ok) { approvedPrKeys.add(cb.dataset.prKey); cb.dataset.prApproved = '1'; }
-            return res.ok ? { action: 'approved', repoFullName, prNumber } : null;
-        } else if (action === 'close') {
-            await window.kubeDashboard.closePr({ repoFullName, prNumber });
-        } else if (action === 'merge') {
-            const res = await window.kubeDashboard.mergePr({ repoFullName, prNumber, method: 'squash' });
-            return res.ok ? { action: 'merged', repoFullName, prNumber } : null;
+            if (!res.ok) { throw new Error(res.error || 'Failed to approve'); }
+            approvedPrKeys.add(key);
+            const cb = [...document.querySelectorAll('#prList .pr-select-cb')].find((c) => c.dataset.prKey === key);
+            if (cb) { cb.dataset.prApproved = '1'; }
+            return { action: 'approved', repoFullName, prNumber };
         }
-    }));
+        if (action === 'close') {
+            const res = await window.kubeDashboard.closePr({ repoFullName, prNumber });
+            if (!res.ok) { throw new Error(res.error || 'Failed to close'); }
+            return null;
+        }
+        const res = await window.kubeDashboard.mergePr({ repoFullName, prNumber, method: 'squash' });
+        if (!res.ok) { throw new Error(res.error || 'Failed to merge'); }
+        return { action: 'merged', repoFullName, prNumber };
+    };
+    const results = action === 'merge'
+        ? await runSequentialPerGroup(targets, (t) => t.repoFullName, runOne)
+        : await Promise.allSettled(targets.map(runOne));
+    const failed = targets
+        .map((t, i) => ({ ...t, result: results[i] }))
+        .filter((t) => t.result.status === 'rejected')
+        .map(({ result, ...t }) => ({ ...t, error: shortErrorMessage(result.reason?.message) }));
+
     // Apply all patches to latestPrData first, then render once
     if (latestPrData) {
         const mergedAt = new Date().toISOString();
@@ -635,9 +710,21 @@ async function runBulkAction(action) {
         }
     }
 
-    btn.textContent = orig;
-    btn.disabled = false;
-    clearSelection();
+    bulkActionRunning = null;
+    for (const [key, status] of bulkStatusByKey) {
+        if (status.state !== 'failed') { bulkStatusByKey.delete(key); }
+    }
+    document.querySelectorAll('#prList .bulk-status-pill:not(.is-failed)').forEach((pill) => pill.remove());
+    if (action !== 'approve') {
+        const failedKeys = new Set(failed.map((t) => t.key));
+        targets.filter((t) => !failedKeys.has(t.key)).forEach((t) => selectedPrKeys.delete(t.key));
+    }
+    updateBulkBar();
+    if (failed.length > 0) {
+        const first = failed[0];
+        console.error('[prs] bulk', action, 'failed', failed);
+        showToast(`${failed.length} of ${targets.length} failed (${first.repoFullName}#${first.prNumber}: ${first.error})`, 'error');
+    }
     if (action === 'close') { window.kubeDashboard.clearPrCache?.(); refreshPullRequests(true); }
 }
 
@@ -1493,7 +1580,7 @@ function renderPrCard(pr, isMerged = false, showCheckbox = false, { variant = 'c
                 <h3>${escapeHtml(pr.title)}</h3>
             </div>
             <div class="deployment-pill-row">
-                ${pipelineLink}
+                ${renderBulkStatusPill(prKey)}${pipelineLink}
                 <span class="check-pill ${checkClass}${checkPillLink}">${escapeHtml(pr.checkStatusLabel || 'No checks')}</span>
                 <span class="status-pill ${reviewClass}">${escapeHtml(reviewLabel)}</span>
             </div>
