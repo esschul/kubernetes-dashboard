@@ -21,6 +21,8 @@ const BULK_STATUS = {
     close: { queued: 'Queued', running: 'Closing…', done: 'Closed ✓', doneClass: 'is-draft', verb: 'Closing' },
     merge: { queued: 'Waiting', running: 'Merging…', done: 'Merged ✓', doneClass: 'is-merged', verb: 'Merging' },
 };
+const MERGED_LINGER_MS = 4000;
+const justMergedPrKeys = new Set();
 const seenPrKeys = new Set();
 const approvedPrKeys = new Set();
 const avatarCache = new Map();
@@ -478,8 +480,17 @@ document.getElementById('prList').addEventListener('click', (e) => {
         mergeBtn.textContent = 'Merging…';
         window.kubeDashboard.mergePr({ repoFullName, prNumber, method }).then((res) => {
             if (res.ok) {
+                const prKey = `${repoFullName}/${prNumber}`;
                 row.innerHTML = '<span class="pr-action-done">Merged ✓</span>';
-                patchPrMerged(repoFullName, prNumber);
+                row.closest('.pr-card')?.classList.add('is-just-merged');
+                justMergedPrKeys.add(prKey);
+                setBulkStatus('merge', prKey, 'done');
+                showToast(`Merged ${repoFullName}#${prNumber}`);
+                setTimeout(() => {
+                    bulkStatusByKey.delete(prKey);
+                    justMergedPrKeys.delete(prKey);
+                    patchPrMerged(repoFullName, prNumber);
+                }, MERGED_LINGER_MS);
             } else {
                 mergeBtn.disabled = false;
                 mergeBtn.textContent = 'Merge';
@@ -1545,7 +1556,9 @@ function renderPrCard(pr, isMerged = false, showCheckbox = false, { variant = 'c
     const isApproved = approvedPrKeys.has(prKey) || pr.reviewDecision === 'APPROVED';
     const showActions = !isMerged && isDependabotPr(pr) && (pr.checkStatus === 'success' || pr.checkStatus === 'none');
     const closeBtn = !isMerged && isDependabotPr(pr) ? `<button class="pr-action-btn pr-action-btn--muted pr-regenerate-btn" title="Close PR so dependabot recreates it with the latest version">Close</button>` : '';
-    const actionsHtml = showActions ? `
+    const justMerged = justMergedPrKeys.has(prKey);
+    const actionsHtml = justMerged ? `
+        <div class="pr-actions-row"><span class="pr-action-done">Merged ✓</span></div>` : showActions ? `
         <div class="pr-actions-row" data-pr-number="${pr.number}" data-pr-repo="${escapeHtml(pr.repository)}">
             ${!isApproved ? `<button class="pr-action-btn pr-approve-btn">Approve</button>${closeBtn}` : `
             <select class="pr-merge-method-select">
@@ -1571,7 +1584,7 @@ function renderPrCard(pr, isMerged = false, showCheckbox = false, { variant = 'c
     const checkboxHtml = showCheckbox ? `<label class="pr-select-col" onclick="event.stopPropagation()"><input type="checkbox" class="pr-select-cb" data-pr-key="${escapeHtml(prKey)}" data-pr-repo="${escapeHtml(pr.repository)}" data-pr-number="${pr.number}" data-pr-approved="${isApproved ? '1' : ''}"></label>` : '';
 
     return `
-    <div class="pr-card deployment-card pr-card--with-avatar${isRow ? ' pr-card--row' : ''}${isRow && groupEnd ? ' pr-card--group-end' : ''}" data-url="${escapeHtml(pr.url)}">
+    <div class="pr-card deployment-card pr-card--with-avatar${isRow ? ' pr-card--row' : ''}${isRow && groupEnd ? ' pr-card--group-end' : ''}${justMerged ? ' is-just-merged' : ''}" data-url="${escapeHtml(pr.url)}">
         ${checkboxHtml}${avatarHtml}
         <div class="pr-card-body">
         <div class="deployment-card-top">

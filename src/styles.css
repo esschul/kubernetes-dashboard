@@ -2437,6 +2437,15 @@ input, select {
 .pr-card {
     cursor: pointer;
 }
+.pr-card.is-just-merged {
+    border-color: #c4b5fd;
+    background: rgba(139, 92, 246, 0.12);
+    transition: background 0.3s, border-color 0.3s;
+}
+:root[data-theme="dark"] .pr-card.is-just-merged {
+    border-color: #7c3aed;
+    background: rgba(139, 92, 246, 0.2);
+}
 .pr-comments-modal {
     background: #161b22;
     border: 1px solid #30363d;
