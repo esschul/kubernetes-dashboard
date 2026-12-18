@@ -11,7 +11,7 @@ let activeMergedSub = 'today';
 let mergedSearchPrs = null;
 let mergedSearchFetching = false;
 let latestPrData = null;
-let prGroupBy = null;
+let prGroupBy = 'card';
 let selectedPrKeys = new Set();
 let bulkActionRunning = null;
 let bulkProgress = { done: 0, total: 0 };
@@ -554,8 +554,6 @@ document.getElementById('prList').addEventListener('change', (e) => {
 for (const [id, mode] of [['prGroupByRepo', 'repo'], ['prGroupByCard', 'card']]) {
     document.getElementById(id).addEventListener('click', () => {
         prGroupBy = prGroupBy === mode ? null : mode;
-        document.getElementById('prGroupByRepo').classList.toggle('is-active', prGroupBy === 'repo');
-        document.getElementById('prGroupByCard').classList.toggle('is-active', prGroupBy === 'card');
         if (latestPrData) { renderPrView(latestPrData); }
     });
 }
@@ -1286,7 +1284,6 @@ function patchPrCard(live, desired) {
 }
 
 function renderPrView(data) {
-    window.renderTrelloCardsIfVisible?.();
     const list = document.getElementById('prList');
     const prs = getPrsForTab(data);
     const isMergedTab = activePrTab === 'merged';
@@ -1317,15 +1314,16 @@ function renderPrView(data) {
     });
 
     // Show group-by toggles on all tabs except merged search
-    const showGroupToggle = !(isMergedTab && activeMergedSub === 'search');
+    const showGroupToggle = !isDependabotTab && !(isMergedTab && activeMergedSub === 'search');
+    const groupBy = isDependabotTab ? null : prGroupBy;
     for (const [id, mode] of [['prGroupByRepo', 'repo'], ['prGroupByCard', 'card']]) {
         const groupToggle = document.getElementById(id);
         groupToggle.classList.toggle('hidden', !showGroupToggle);
-        groupToggle.classList.toggle('is-active', prGroupBy === mode);
+        groupToggle.classList.toggle('is-active', groupBy === mode);
     }
 
     const counts = {
-        'all': prs.length,
+        'all': prs.filter((p) => !p.isDraft).length,
         'human': prs.filter((p) => !isDependabotPr(p)).length,
         'dependabot': prs.filter((p) => isDependabotPr(p)).length,
         'approved': prs.filter((p) => p.reviewDecision === 'APPROVED' && !p.isDraft).length,
@@ -1337,8 +1335,8 @@ function renderPrView(data) {
         if (span) { span.textContent = counts[chip.dataset.prFilter] ?? 0; }
     });
 
-    const filtered = activePrFilter === 'all' ? prs : prs.filter(matchesPrFilter);
-    list.classList.toggle('pr-list--by-card', prGroupBy === 'card' && !(isMergedTab && activeMergedSub === 'search'));
+    const filtered = activePrFilter === 'all' ? prs.filter((p) => !p.isDraft) : prs.filter(matchesPrFilter);
+    list.classList.toggle('pr-list--by-card', groupBy === 'card' && !(isMergedTab && activeMergedSub === 'search'));
 
     if (isMergedTab && activeMergedSub === 'search' && mergedSearchPrs !== null) {
         renderSearchTable(list, filtered);
@@ -1367,7 +1365,7 @@ function renderPrView(data) {
 
     const addPrItem = (pr) => orderedItems.push({ key: `${pr.repository}/${pr.number}`, html: renderPrCard(pr, isMergedTab, isDependabotTab) });
 
-    if (prGroupBy === 'card') {
+    if (groupBy === 'card') {
         const groups = new Map();
         const noCard = [];
         filtered.forEach((pr) => {
@@ -1387,7 +1385,7 @@ function renderPrView(data) {
                 html: renderPrCard(pr, isMergedTab, isDependabotTab, { variant: 'row', groupEnd: i === sortedGroup.length - 1 }),
             }));
         }
-    } else if (prGroupBy === 'repo') {
+    } else if (groupBy === 'repo') {
         const repoNames = [...new Set(filtered.map((p) => p.repository))].sort();
         const groups = new Map(repoNames.map((r) => [r, []]));
         filtered.forEach((pr) => { groups.get(pr.repository)?.push(pr); });
